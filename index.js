@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 require('dotenv').config();
 const { Sequelize, DataTypes } = require('sequelize');
-const { CloudApiProvider } = require('./messaging');
+const { CloudApiProvider, cleanPhone } = require('./messaging');
 
 const cloudApi = new CloudApiProvider();
 
@@ -1246,8 +1246,80 @@ class InstanceManager {
 
 const instances = new InstanceManager();
 
-// Send a WhatsApp message through the client that belongs to a company
+// ---- Provider helpers (WhatsApp Web vs official Cloud API) ----
+function companyConfig(company) {
+  try { return JSON.parse((company && company.whatsapp_config) || '{}'); } catch (e) { return {}; }
+}
+
+function providerConfigFor(company) {
+  const cfg = companyConfig(company);
+  const type = String((cfg && cfg.provider) || process.env.MESSAGING_PROVIDER || 'whatsapp-web').toLowerCase();
+  if (['cloud-api', 'cloud', 'meta', 'waba'].includes(type)) {
+    return {
+      type: 'cloud-api',
+      token: (cfg && cfg.token) || process.env.META_WHATSAPP_TOKEN,
+      phoneNumberId: (cfg && cfg.phone_number_id) || process.env.META_PHONE_NUMBER_ID
+    };
+  }
+  return { type: 'whatsapp-web' };
+}
+
+// Create a Cloud API provider for a given config (cheap; just holds credentials)
+function cloudProviderFor(cfg) {
+  return new CloudApiProvider(cfg || {});
+}
+
+// Downgrade interactive (Buttons/List) replies to plain text for the Cloud API MVP
+function interactiveToText(content) {
+  if (content == null) return '';
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content.buttons)) {
+    const labels = content.buttons
+      .map((b) => (b && b.buttonText && b.buttonText.displayText) || (b && b.body) || '')
+      .filter(Boolean);
+    const parts = [content.body];
+    if (labels.length) parts.push('請回覆：' + labels.join('／'));
+    return parts.filter(Boolean).join('\n\n');
+  }
+  if (Array.isArray(content.sections)) {
+    const lines = [];
+    for (const s of content.sections) {
+      if (s && s.title) lines.push('• ' + s.title);
+      for (const r of (s && s.rows) || []) {
+        lines.push((r.title || '') + (r.description ? '（' + r.description + '）' : ''));
+      }
+    }
+    const parts = [content.description || content.body];
+    if (lines.length) parts.push(lines.join('\n'));
+    parts.push('請直接輸入上方其中一個選項名稱回覆。');
+    return parts.filter(Boolean).join('\n');
+  }
+  return String(content.body || content.description || content);
+}
+
+// Map an inbound phone_number_id back to a company (extensible; MVP falls back to first company)
+async function companyForPhoneNumberId(phoneNumberId) {
+  if (phoneNumberId) {
+    const all = await Company.findAll({ order: [['id', 'ASC']] });
+    for (const c of all) {
+      const cfg = companyConfig(c);
+      if (cfg.phone_number_id && String(cfg.phone_number_id) === String(phoneNumberId)) return c;
+    }
+  }
+  return Company.findOne({ order: [['id', 'ASC']] });
+}
+
+// Send a WhatsApp message through the client / provider that belongs to a company
 async function sendToCompany(companyId, chatId, message) {
+  const company = await Company.findByPk(companyId);
+  const cfg = providerConfigFor(company);
+  if (cfg.type === 'cloud-api') {
+    if (!cfg.token || !cfg.phoneNumberId) {
+      console.warn(`⚠️  Cloud API not configured for company #${companyId} — message to ${chatId} skipped`);
+      return null;
+    }
+    return cloudProviderFor(cfg).sendText(cleanPhone(chatId), interactiveToText(message));
+  }
   const client = instances.getReadyClient(companyId);
   if (!client) {
     console.warn(`⚠️  Company #${companyId} is not connected - message to ${chatId} skipped`);
@@ -1518,92 +1590,99 @@ async function cancelRequestById(company, user, id, msg) {
 }
 
 // ============================================
+// Shared inbound handler (provider-agnostic)
+// ctx = { from, body, id, fromMe, reply(content) }
+// ============================================
+async function handleInboundMessage(company, ctx, branch = null) {
+  const fromId = ctx.from || '';
+  if (ctx.fromMe || fromId.endsWith('@g.us') || fromId === 'status@broadcast' || fromId.endsWith('@newsletter')) {
+    console.log('⏭️  Skip group/broadcast/self message from:', fromId);
+    return;
+  }
+  if (!ctx.body || !ctx.body.trim()) {
+    console.log('⏭️  Skip text-less message from:', fromId);
+    return;
+  }
+  console.log(`📩 [${company.name}] Message received:`, ctx.body);
+
+  try {
+    const { user, isNewUser, blocked, maxEmployees, planLabel } = await findOrCreateUser(fromId, company.id, company, branch);
+
+    // Block new employees once the plan's headcount limit is reached
+    if (blocked) {
+      await ctx.reply(
+        `⛔ 抱歉，貴公司嘅「*${planLabel}*」方案已達員工人數上限（${maxEmployees} 位）。\n\n` +
+        `請聯絡管理員*升級方案*即可新增更多員工，毋須重新開通。`
+      );
+      return;
+    }
+
+    const stateKey = `${company.id}:${user.external_id || user.phone || fromId}`;
+
+    // Send welcome message to new users
+    if (isNewUser && !welcomeSent.has(stateKey)) {
+      welcomeSent.add(stateKey);
+      setTimeout(async () => {
+        try {
+          await ctx.reply(
+            `👋 *歡迎使用排班機器人！*\n\n` +
+            `我是您的助理，可以幫您處理以下事項：\n\n` +
+            `📋 *請假* - 申請假期\n` +
+            `🔄 *換班* - 申請換班\n` +
+            `📊 *我的記錄* - 查看申請記錄\n\n` +
+            `💡 輸入 *"/指令"* 查看所有可用指令！\n\n` +
+            `有任何問題請隨時告訴我。`
+          );
+          console.log(`📬 Welcome message sent to: ${user.name}`);
+        } catch (err) {
+          console.error('❌ Error sending welcome message:', err);
+        }
+      }, 1000);
+    }
+
+    // Log the message
+    await MessageLog.create({
+      company_id: company.id,
+      user_id: user.id,
+      channel: 'whatsapp',
+      direction: 'inbound',
+      raw_text: ctx.body,
+      message_id: ctx.id,
+      sender: fromId,
+      branch_id: branch ? branch.id : null
+    });
+
+    // Handle conversation flow
+    const handled = await handleConversation(company, user, ctx, ctx.body.trim());
+
+    // Log parsed payload if conversation
+    if (handled) {
+      const state = conversationState.get(stateKey);
+      if (state) {
+        await MessageLog.update(
+          { parsed_payload: JSON.stringify({ step: state.step, data: state.data }) },
+          { where: { message_id: ctx.id } }
+        );
+      }
+    }
+  } catch (err) {
+    console.error('❌ Error handling message:', err);
+  }
+}
+
+// ============================================
 // Attach message handlers to a company's WhatsApp client
 // ============================================
 function attachClientHandlers(company, client, branch = null) {
-  // Handle incoming messages for this company
-  client.on('message', async (msg) => {
-    console.log(`📩 [${company.name}] Message received:`, msg.body);
-
-    // Ignore group chats, broadcasts, newsletters and messages sent by this account
-    const fromId = msg.from || '';
-    if (msg.fromMe || fromId.endsWith('@g.us') || fromId === 'status@broadcast' || fromId.endsWith('@newsletter')) {
-      console.log('⏭️  Skip group/broadcast/self message from:', fromId);
-      return;
-    }
-
-    // Ignore non-text messages (media, stickers, voice notes, etc.)
-    if (!msg.body || !msg.body.trim()) {
-      console.log('⏭️  Skip text-less message from:', fromId);
-      return;
-    }
-
-    try {
-      const { user, isNewUser, blocked, maxEmployees, planLabel } = await findOrCreateUser(msg.from, company.id, company, branch);
-
-      // Block new employees once the plan's headcount limit is reached
-      if (blocked) {
-        await client.sendMessage(
-          msg.from,
-          `⛔ 抱歉，貴公司嘅「*${planLabel}*」方案已達員工人數上限（${maxEmployees} 位）。\n\n` +
-          `請聯絡管理員*升級方案*即可新增更多員工，毋須重新開通。`
-        );
-        return;
-      }
-
-      const stateKey = `${company.id}:${user.external_id || user.phone || msg.from}`;
-
-      // Send welcome message to new users
-      if (isNewUser && !welcomeSent.has(stateKey)) {
-        welcomeSent.add(stateKey);
-        setTimeout(async () => {
-          try {
-            await client.sendMessage(
-              msg.from,
-              `👋 *歡迎使用排班機器人！*\n\n` +
-              `我是您的助理，可以幫您處理以下事項：\n\n` +
-              `📋 *請假* - 申請假期\n` +
-              `🔄 *換班* - 申請換班\n` +
-              `📊 *我的記錄* - 查看申請記錄\n\n` +
-              `💡 輸入 *"/指令"* 查看所有可用指令！\n\n` +
-              `有任何問題請隨時告訴我。`
-            );
-            console.log(`📬 Welcome message sent to: ${user.name}`);
-          } catch (err) {
-            console.error('❌ Error sending welcome message:', err);
-          }
-        }, 1000);
-      }
-
-      // Log the message
-      await MessageLog.create({
-        company_id: company.id,
-        user_id: user.id,
-        channel: 'whatsapp',
-        direction: 'inbound',
-        raw_text: msg.body,
-        message_id: msg.id._serialized,
-        sender: msg.from,
-        branch_id: branch ? branch.id : null
-      });
-
-      // Handle conversation flow
-      const handled = await handleConversation(company, user, msg, msg.body.trim());
-
-      // Log parsed payload if conversation
-      if (handled) {
-        const state = conversationState.get(stateKey);
-        if (state) {
-          await MessageLog.update(
-            { parsed_payload: JSON.stringify({ step: state.step, data: state.data }) },
-            { where: { message_id: msg.id._serialized } }
-          );
-        }
-      }
-
-    } catch (err) {
-      console.error('❌ Error handling message:', err);
-    }
+  // Handle incoming messages for this company (provider-agnostic)
+  client.on('message', (msg) => {
+    handleInboundMessage(company, {
+      from: msg.from,
+      body: msg.body,
+      id: msg.id && msg.id._serialized ? msg.id._serialized : null,
+      fromMe: msg.fromMe,
+      reply: (content) => msg.reply(content)
+    }, branch);
   });
 
   // Handle outgoing messages
@@ -1672,22 +1751,35 @@ app.get('/webhooks/meta', (req, res) => {
 });
 
 // POST /webhooks/meta - receive inbound messages / statuses from Cloud API
-app.post('/webhooks/meta', async (req, res) => {
-  try {
-    if (!cloudApi.isConfigured()) {
-      return res.status(503).json({ error: 'Cloud API not configured (META_WHATSAPP_TOKEN / META_PHONE_NUMBER_ID)' });
+app.post('/webhooks/meta', (req, res) => {
+  // Ack quickly — Meta expects a 200 within ~5s, then process async
+  res.sendStatus(200);
+  (async () => {
+    try {
+      const inbound = cloudApi.processWebhook(req.body);
+      for (const msg of inbound) {
+        console.log(`📩 [Cloud API] inbound from ${msg.from}: ${msg.body}`);
+
+        // Map the receiving number (phone_number_id) back to a company
+        const company = await companyForPhoneNumberId(msg.phoneNumberId);
+        if (!company) {
+          console.warn('⚠️  No company mapped for phone_number_id:', msg.phoneNumberId);
+          continue;
+        }
+
+        const provider = cloudProviderFor(providerConfigFor(company));
+        await handleInboundMessage(company, {
+          from: msg.from + '@c.us',
+          body: msg.body,
+          id: msg.id,
+          fromMe: false,
+          reply: (content) => provider.sendText(msg.from, interactiveToText(content))
+        });
+      }
+    } catch (err) {
+      console.error('❌ Cloud API webhook error:', err.message);
     }
-    const inbound = cloudApi.processWebhook(req.body);
-    for (const msg of inbound) {
-      console.log(`📩 [Cloud API] inbound from ${msg.from}: ${msg.body}`);
-      // TODO: 當入站路徑抽離完成後，喺度改叫 handleInboundMessage(msg)
-      await MessageLog.create({ channel: 'whatsapp', direction: 'inbound', raw_text: msg.body, message_id: msg.id, sender: msg.from });
-    }
-    res.sendStatus(200);
-  } catch (err) {
-    console.error('❌ Cloud API webhook error:', err.message);
-    res.sendStatus(500);
-  }
+  })();
 });
 
 // Send Message API

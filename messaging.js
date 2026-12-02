@@ -138,6 +138,7 @@ class CloudApiProvider extends MessagingProvider {
       for (const change of (entry.changes || [])) {
         const value = change.value || {};
         if (change.field === 'messages') {
+          const phoneNumberId = (value.metadata && value.metadata.phone_number_id) || null;
           for (const m of (value.messages || [])) {
             if (m.type === 'text') {
               results.push({
@@ -145,6 +146,7 @@ class CloudApiProvider extends MessagingProvider {
                 from: cleanPhone(m.from),
                 body: (m.text && m.text.body) || '',
                 timestamp: Number(m.timestamp) * 1000 || Date.now(),
+                phoneNumberId,
                 raw: m
               });
             }
