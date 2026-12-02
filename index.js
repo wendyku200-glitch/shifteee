@@ -3487,6 +3487,10 @@ const start = async () => {
         company.slug = await uniqueSlug(company.name, company.id);
         await company.save();
       }
+      if (providerConfigFor(company).type === 'cloud-api') {
+        console.log(`☁️  Company #${company.id} uses official Cloud API — skipping Chromium instance.`);
+        continue;
+      }
       instances.start(company).catch((err) => {
         console.error(`❌ Company #${company.id} start error:`, err.message);
       });
@@ -3497,7 +3501,7 @@ const start = async () => {
     for (const branch of branches) {
       if (branchConfig(branch).enabled) {
         const company = await Company.findByPk(branch.company_id);
-        if (company && company.status === 'active') {
+        if (company && company.status === 'active' && providerConfigFor(company).type !== 'cloud-api') {
           instances.startBranch(company, branch).catch((err) => {
             console.error(`❌ Branch #${branch.id} start error:`, err.message);
           });
