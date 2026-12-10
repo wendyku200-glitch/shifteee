@@ -10,7 +10,7 @@ module.exports = {
   dbPath: process.env.CONTENT_DB_PATH || path.join(__dirname, '..', 'data.sqlite'),
   publicBaseUrl: (process.env.CONTENT_PUBLIC_BASE_URL || process.env.PUBLIC_BASE_URL || '').replace(/\/$/, ''),
   cookieName: 'cp_session',
-  productName: process.env.PRODUCT_NAME || '內容平台',
+  productName: process.env.PRODUCT_NAME || 'dingify',
   productTagline: process.env.PRODUCT_TAGLINE || 'AI 幫你自動分析熱門 Hook、生成文案、統一設計，再排程發佈到小紅書 + Instagram',
   stripeSecretKey: process.env.STRIPE_SECRET_KEY || '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || ''

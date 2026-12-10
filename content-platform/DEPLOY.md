@@ -1,14 +1,14 @@
 # 內容平台 — 部署指引（用 shifteee.com 子域名做「分線公司」）
 
-> 目標：唔使買新 domain，用 `content.shifteee.com` 做獨立分線站，
+> 目標：唔使買新 domain，用 `dingify.shifteee.com` 做獨立分線站，
 > 同主站 `shifteee.com` 並存，兩者完全分開 run。
 
 ## 一、分線公司概念（Sub-brand）
 
 | | 主產品 | 分線產品 |
 |---|---|---|
-| 品牌 | 更容易Eee / ShiftE+ | 內容平台（可自訂名，如 Content＋） |
-| 網址 | `shifteee.com` | `content.shifteee.com` |
+| 品牌 | 更容易Eee / ShiftE+ | dingify（內容平台） |
+| 網址 | `shifteee.com` | `dingify.shifteee.com` |
 | Port | 3000 | 3100 |
 | 資料庫 | `database.sqlite` | `content-platform/data.sqlite` |
 
@@ -30,7 +30,7 @@
 cd content-platform
 cp .env.example .env
 # 編輯 .env：
-CONTENT_PUBLIC_BASE_URL=https://content.shifteee.com
+CONTENT_PUBLIC_BASE_URL=https://dingify.shifteee.com
 SESSION_SECRET=<長隨機字串>
 ```
 
@@ -56,19 +56,19 @@ sudo nginx -t && sudo systemctl reload nginx
 ### 5. 免費 SSL（Let's Encrypt）
 
 ```bash
-sudo certbot --nginx -d content.shifteee.com
+sudo certbot --nginx -d dingify.shifteee.com
 ```
 
-完成後即可瀏覽 `https://content.shifteee.com`（Landing）同登入後 `/app`（Dashboard）。
+完成後即可瀏覽 `https://dingify.shifteee.com`（Landing）同登入後 `/app`（Dashboard）。
 
 ## 三、注意
 
 - 兩個站（3000 / 3100）喺同一部機並存，各自獨立 DB、獨立登入、獨立 cookie。
 - **免獨立 npm install**：content-platform 喺同一個 repo 入面，會自然載到上層 `node_modules`（express / sequelize / sqlite3 / puppeteer 已齊），所以 `cd content-platform && pm2 start ecosystem.config.js` 就得。
 - IG 出文要靠 `CONTENT_PUBLIC_BASE_URL`（公開 HTTPS 網址）提供圖片 URL，
-  所以呢個值一定要設成 `https://content.shifteee.com`。
+  所以呢個值一定要設成 `https://dingify.shifteee.com`。
 - Stripe：`STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET`；webhook 指去
-  `https://content.shifteee.com/webhooks/stripe`（訂閱 `checkout.session.completed`）。
+  `https://dingify.shifteee.com/webhooks/stripe`（訂閱 `checkout.session.completed`）。
 
 ## 四、商品化 Roadmap
 

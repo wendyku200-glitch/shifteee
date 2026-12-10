@@ -12,7 +12,7 @@ if [ ! -f .env ]; then
   cp .env.example .env
   echo ""
   echo "   已建立 .env，請先編輯（nano .env）填好至少："
-  echo "   - CONTENT_PUBLIC_BASE_URL=https://content.shifteee.com"
+  echo "   - CONTENT_PUBLIC_BASE_URL=https://dingify.shifteee.com"
   echo "   - SESSION_SECRET=<長隨機字串>"
   echo "   - （如需收費）STRIPE_SECRET_KEY=... / STRIPE_WEBHOOK_SECRET=..."
   echo ""
@@ -31,8 +31,8 @@ ln -sf /etc/nginx/sites-available/content-platform /etc/nginx/sites-enabled/cont
 nginx -t && systemctl reload nginx
 
 echo "==> 4) 免費 HTTPS"
-certbot --nginx -d content.shifteee.com || echo "⚠️  certbot 未裝或未成功；可稍後再跑：certbot --nginx -d content.shifteee.com"
+certbot --nginx -d dingify.shifteee.com || echo "⚠️  certbot 未裝或未成功；可稍後再跑：certbot --nginx -d dingify.shifteee.com"
 
 echo ""
-echo "✅ 完成！瀏覽：https://content.shifteee.com"
-echo "   登入後 Dashboard：https://content.shifteee.com/app"
+echo "✅ 完成！瀏覽：https://dingify.shifteee.com"
+echo "   登入後 Dashboard：https://dingify.shifteee.com/app"
