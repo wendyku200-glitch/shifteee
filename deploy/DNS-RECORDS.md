@@ -6,6 +6,9 @@
 |---|---|---|---|
 | A    | `@`         | `<你嘅伺服器 IP>`   | 3600 (或 Auto) |
 | A    | `www`       | `<你嘅伺服器 IP>`   | 3600 (或 Auto) |
+| A    | `content`   | `<你嘅伺服器 IP>`   | 3600 (或 Auto) |
+
+> `content` = 分線產品「內容平台」嘅子域名 `content.shifteee.com`（獨立站，同主站分開 run）。
 
 - `@`（apex）= `shifteee.com` 本身。
 - `www` = `www.shifteee.com`。
