@@ -44,4 +44,35 @@ async function publishImage({ imageUrl, caption, accessToken, igUserId, graphVer
   return { containerId, mediaId };
 }
 
-module.exports = { isConfigured, publishImage, createContainer, publishContainer };
+async function createCarouselItem({ imageUrl, accessToken, igUserId, graphVersion }) {
+  const gv = graphVersion || 'v21.0';
+  const base = `https://graph.facebook.com/${gv}/${igUserId}/media`;
+  const qs = new URLSearchParams({ image_url: imageUrl, is_carousel_item: 'true', access_token: accessToken });
+  const resp = await fetch(`${base}?${qs.toString()}`, { method: 'POST' });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw wrapError(data, `IG carousel item ${resp.status}`);
+  return data.id;
+}
+
+async function createCarouselContainer({ children, caption, accessToken, igUserId, graphVersion }) {
+  const gv = graphVersion || 'v21.0';
+  const base = `https://graph.facebook.com/${gv}/${igUserId}/media`;
+  const qs = new URLSearchParams({ media_type: 'CAROUSEL', children: children.join(','), access_token: accessToken });
+  if (caption) qs.set('caption', caption);
+  const resp = await fetch(`${base}?${qs.toString()}`, { method: 'POST' });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw wrapError(data, `IG carousel container ${resp.status}`);
+  return data.id;
+}
+
+async function publishCarousel({ imageUrls, caption, accessToken, igUserId, graphVersion }) {
+  const children = [];
+  for (const imageUrl of imageUrls) {
+    children.push(await createCarouselItem({ imageUrl, accessToken, igUserId, graphVersion }));
+  }
+  const carouselId = await createCarouselContainer({ children, caption, accessToken, igUserId, graphVersion });
+  const mediaId = await publishContainer({ creationId: carouselId, accessToken, igUserId, graphVersion });
+  return { carouselId, mediaId, children };
+}
+
+module.exports = { isConfigured, publishImage, publishCarousel, createContainer, publishContainer, createCarouselItem, createCarouselContainer };

@@ -4,6 +4,8 @@
 'use strict';
 
 const path = require('path');
+const fs = require('fs');
+const express = require('express');
 const auth = require('./auth');
 const views = require('./views');
 const billing = require('./billing');
@@ -239,6 +241,67 @@ function register(app, models, services) {
       res.json({ ok: true, posts: posts.map(serialize) });
     } catch (e) {
       console.error('[cp] generate error:', e);
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // ——— 上傳圖片（raw bytes，唔使 multer）———
+  app.post('/api/upload', requireAuth, express.raw({ type: ['image/*'], limit: '15mb' }), async (req, res) => {
+    try {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: '請上傳圖片' });
+      const ct = String(req.headers['content-type'] || 'image/png');
+      let ext = (ct.split('/')[1] || 'png').toLowerCase().replace('jpeg', 'jpg');
+      if (!['png', 'jpg', 'webp', 'gif'].includes(ext)) ext = 'png';
+      fs.mkdirSync(generatedDir(), { recursive: true });
+      const filename = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      fs.writeFileSync(path.join(generatedDir(), filename), req.body);
+      res.json({ ok: true, url: `generated/${filename}` });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ——— 上傳圖片 → 生成 Carousel（多圖貼文）———
+  app.post('/api/generate/carousel', requireAuth, async (req, res) => {
+    try {
+      const topic = String((req.body && req.body.topic) || '我的品牌').trim() || '我的品牌';
+      const platform = String((req.body && req.body.platform) || 'xiaohongshu');
+      const images = (req.body && req.body.images) || [];
+      if (!Array.isArray(images) || images.length === 0) return res.status(400).json({ error: '請先上傳圖片' });
+
+      const brand = await services.ensureBrand(models, req.workspace);
+
+      // 封面 slide（用品牌設計）
+      const cover = await services.design.generatePostImage({
+        brand, title: topic, subtitle: brand.tagline || topic, topic, platform, outDir: generatedDir()
+      });
+      const coverRel = path.relative(path.join(__dirname, '..', 'public'), cover.file).split(path.sep).join('/');
+
+      // 文案
+      const copies = await services.copy.generateCopy({ platform, topic, hook: { text: topic }, brand });
+      const c = copies[platform] || copies.xiaohongshu || {};
+
+      // 只接受上傳返嚟嘅 generated/* 圖片
+      const valid = images.filter((rel) => /^generated\//.test(String(rel))).map((r) => String(r).replace(/^\/+/, ''));
+      const allImages = [coverRel, ...valid];
+
+      const post = await models.Post.create({
+        workspace_id: req.workspace.id,
+        status: 'draft',
+        platform,
+        topic,
+        title: c.title || topic,
+        body: c.body || '',
+        hashtags: c.hashtags || '',
+        cta: c.cta || '',
+        image_paths: JSON.stringify(allImages),
+        raw_data: JSON.stringify({ carousel: true, cover: coverRel })
+      });
+
+      req.workspace.quota_used = (req.workspace.quota_used || 0) + 1;
+      await req.workspace.save();
+
+      res.json({ ok: true, post: serialize(post) });
+    } catch (e) {
+      console.error('[cp] carousel error:', e);
       res.status(500).json({ error: e.message });
     }
   });

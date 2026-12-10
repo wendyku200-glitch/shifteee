@@ -50,10 +50,13 @@ function igConfig(workspace = {}) {
 }
 
 async function seedGlobalHooks(models) {
-  const count = await models.HookBank.count({ where: { workspace_id: null } });
-  if (count === 0) {
-    await models.HookBank.bulkCreate(HOOK_LIBRARY.map((h) => ({ ...h, workspace_id: null, is_custom: false })));
-    console.log(`📚 已載入 ${HOOK_LIBRARY.length} 條內建 Hook 公式`);
+  // 按 platform + template 去重，缺咗先補（唔會整走已存在嘅 hook）
+  const existing = await models.HookBank.findAll({ where: { workspace_id: null } });
+  const seen = new Set(existing.map((h) => `${h.platform}::${h.template}`));
+  const toAdd = HOOK_LIBRARY.filter((h) => !seen.has(`${h.platform}::${h.template}`));
+  if (toAdd.length) {
+    await models.HookBank.bulkCreate(toAdd.map((h) => ({ ...h, workspace_id: null, is_custom: false })));
+    console.log(`📚 已補入 ${toAdd.length} 條新內建 Hook 公式`);
   }
 }
 
@@ -81,9 +84,11 @@ async function publishPost(post, models) {
     await post.save();
     try {
       const images = JSON.parse(post.image_paths || '[]');
-      const imageUrl = images[0] ? imageUrlFor(images[0]) : null;
-      if (!imageUrl) throw new Error('無公開網址（設 CONTENT_PUBLIC_BASE_URL）或圖片');
-      const res = await ig.publishImage({ imageUrl, caption: igCaption(post), ...cfg });
+      const urls = images.map((r) => imageUrlFor(r)).filter(Boolean);
+      if (urls.length === 0) throw new Error('無公開網址（設 CONTENT_PUBLIC_BASE_URL）或圖片');
+      const res = urls.length > 1
+        ? await ig.publishCarousel({ imageUrls: urls, caption: igCaption(post), ...cfg })
+        : await ig.publishImage({ imageUrl: urls[0], caption: igCaption(post), ...cfg });
       post.status = 'published';
       post.published_at = new Date();
       post.platform_post_id = res.mediaId;
