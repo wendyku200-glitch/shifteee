@@ -70,7 +70,7 @@ class CloudApiProvider extends MessagingProvider {
     this.token = config.token || process.env.META_WHATSAPP_TOKEN;
     this.phoneNumberId = config.phoneNumberId || process.env.META_PHONE_NUMBER_ID;
     this.verifyToken = config.verifyToken || process.env.META_VERIFY_TOKEN;
-    this.graphVersion = config.graphVersion || process.env.META_GRAPH_VERSION || 'v21.0';
+    this.graphVersion = config.graphVersion || process.env.META_GRAPH_VERSION || 'v27.0';
     this.base = `https://graph.facebook.com/${this.graphVersion}`;
   }
 
